@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  db-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Prepare env file
+        run: cp .env.example .env
+
+      - name: Show Docker Compose version
+        run: docker compose version
+
+      - name: Build and start containers
+        run: docker compose up -d --build
+
+      - name: Show container status
+        run: docker compose ps
+
+      - name: Wait for PostgreSQL server
+        run: timeout 120 sh -c 'until docker compose exec -T db pg_isready -U app -d app; do sleep 1; done'
+
+      - name: Wait for test database
+        run: timeout 120 sh -c 'until docker compose exec -T db psql -U app -d app_test -c "select 1" > /dev/null; do sleep 1; done'
+
+      - name: Validate composer.json
+        run: docker compose exec -T app composer validate --strict
+
+      - name: Install dependencies
+        run: docker compose exec -T app composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Run PHPUnit
+        run: docker compose exec -T app composer test
+
+      - name: Show container status on failure
+        if: failure()
+        run: docker compose ps
+
+      - name: Show db logs on failure
+        if: failure()
+        run: docker compose logs db
+
+      - name: Show app logs on failure
+        if: failure()
+        run: docker compose logs app
+
+      - name: Shut down containers
+        if: always()
+        run: docker compose down -v
